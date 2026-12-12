@@ -53,6 +53,11 @@ class AccountCoordinator(DataUpdateCoordinator):
             update_interval=timedelta(hours=ACCOUNT_UPDATE_HOURS),
         )
         self.client = client
+        # Resolve the current HA credentials only when the independent group
+        # handoff explicitly asks for login. No second persisted credential copy.
+        client.group_credentials = lambda: (
+            entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD]
+        )
         watch_api(hass, entry.data[CONF_PROVIDER], client)
         self.history = HistoryCache(client)
         self.energy = HAEnergyManager(hass, entry)

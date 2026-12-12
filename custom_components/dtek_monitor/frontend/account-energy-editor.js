@@ -1,4 +1,4 @@
-import { zoneKey, isUkrainian,  date, number, embeddedCSS } from "./account-ui.js?v=2.0.0-rc8";
+import { zoneKey, isUkrainian,  date, number, embeddedCSS } from "./account-ui.js?v=2.0.0-rc9";
 /* Local references only. No operation in this editor submits readings to DTEK. */
 const words = {
   en: {

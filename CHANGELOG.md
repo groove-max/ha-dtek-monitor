@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Fix cabinet reading history when DTEK ignores the requested year and returns records from multiple years ([#14](https://github.com/groove-max/ha-dtek-monitor/issues/14)). Filter by the Kyiv calendar year, continue through pages containing only other years, and enforce the row limit on all received records. Retain future-date, pagination and conflicting-record checks. Applies to the shared cabinet client without relying on optional response metadata.
+## [2.0.0-rc9] - 2026-12-12
+
+**Cabinet connection fix.** Update DTEK Monitor through HACS, restart Home Assistant and reload the dashboard. Keep your existing connections, accounts and sensor settings. No password reset or Telegram bot update is required for this fix. RC9 is available in the regular release channel.
+
+- Restore account setup and refresh when DTEK accepts the login but rejects the account list with HTTP 403 (`CSRF validation failed`). Cabinet reads now send the current session's CSRF token. Verified with live Odesa accounts and simulated sessions for all four operators. The similar Kyiv oblast report still needs confirmation on a real account ([#15](https://github.com/groove-max/ha-dtek-monitor/issues/15), [#16](https://github.com/groove-max/ha-dtek-monitor/issues/16)).
+- Recover an expired apartment-group login without resetting meter data. Diagnostics distinguish a failed lookup from an explicit empty group. Personal Telegram schedule alerts resume when a verified group returns.
+- Fix reading history when DTEK returns several years together. The integration filters by Kyiv calendar year and continues through pages containing only other years ([#14](https://github.com/groove-max/ha-dtek-monitor/issues/14)).
+- Highlight newly added outage time in muted red and cancelled time in muted green on GeekMagic. The comparison survives normal HA restarts. For existing screens, update the top widget using the [display guide](docs/DISPLAYS.md) ([українською](docs/DISPLAYS.uk.md)).
+
+**Оновлення кабінету.** Установіть RC9 через HACS і перезапустіть Home Assistant. Збережіть наявні підключення та налаштування. Якщо перше підключення раніше не вдалося, повторіть вхід. [Інструкція українською](docs/UPGRADING.uk.md) · [English upgrade guide](docs/UPGRADING.md)
 
 ## [2.0.0-rc8] - 2026-11-10
 

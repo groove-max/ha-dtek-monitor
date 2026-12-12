@@ -65,6 +65,41 @@ class AccountGroupsRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.get(self.numbers[0]).status, "disabled")
         self.assertEqual(self.manager.get(self.numbers[1]).status, "disabled")
 
+    async def test_group_empty_error_and_reappearance_are_distinct_and_recover(self):
+        snapshot = self.account_coord.data
+        for response, status, groups, reason in (
+            (("GPV3.1",), "current", ("GPV3.1",), None),
+            ((), "empty", (), None),
+            (account.AccountAuthError("private session"), "unavailable", (), "authentication"),
+            ((), "empty", (), None),
+            (("GPV5.1",), "current", ("GPV5.1",), None),
+        ):
+            self.provider.read_groups.side_effect = [response] * len(self.numbers)
+            await self.manager.refresh()
+            result = self.manager.get(self.numbers[0])
+            self.assertEqual((result.status, result.groups, result.failure_reason), (status, groups, reason))
+            self.assertIsNotNone(result.attempted_at)
+            self.assertEqual(result.checked_at is not None, reason is None)
+            self.assertIs(self.account_coord.data, snapshot)
+            self.assertTrue(self.account_coord.last_update_success)
+
+    async def test_failure_diagnostics_and_logs_are_safe_and_repeated_errors_are_quiet(self):
+        self.provider.read_groups.side_effect = account.AccountAuthError("private token and URL")
+        with self.assertLogs(mod.__name__, level="WARNING") as logged:
+            await self.manager.refresh()
+            await self.manager.refresh()
+        self.assertEqual(len(logged.records), len(self.numbers))
+        self.assertNotIn("private", str(logged.output))
+        for number in self.numbers:
+            self.assertNotIn(number, str(logged.output))
+        for error, expected in (
+            (account.AccountAPIChanged("account_groups", "private"), "api_changed"),
+            (account.AccountRateLimitError("private"), "rate_limited"),
+            (TimeoutError("private"), "timeout"),
+            (account.AccountError("private"), "service_unavailable"),
+        ):
+            self.assertEqual(mod.failure_reason(error), expected)
+
     async def test_one_account_failure_and_retirement_repair_do_not_affect_the_other(self):
         self.provider.read_groups.side_effect = [account.AccountAPIChanged("account_groups", "HTTP 410"), ("GPV5.1",)]
         await self.manager.refresh()

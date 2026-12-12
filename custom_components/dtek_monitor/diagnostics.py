@@ -173,6 +173,11 @@ def _account_diagnostics(entry, coordinator):
             )),
             "cabinet_group_count": _count(getattr(cabinet, "groups", None)),
             "cabinet_groups_checked_at": _timestamp(getattr(cabinet, "checked_at", None)),
+            "cabinet_groups_attempted_at": _timestamp(getattr(cabinet, "attempted_at", None)),
+            "cabinet_groups_failure_reason": _choice(getattr(cabinet, "failure_reason", None), (
+                "login_required", "login_cooldown", "invalid_redirect", "authentication",
+                "rate_limited", "timeout", "api_changed", "service_unavailable",
+            )),
             "building_match_state": _choice(building_states.get(number), (
                 "address_pending", "address_confirmation", "address_lookup_unavailable",
             )),

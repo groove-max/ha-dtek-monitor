@@ -1,4 +1,4 @@
-import { isUkrainian } from "./account-ui.js?v=2.0.0-rc8";
+import { isUkrainian } from "./account-ui.js?v=2.0.0-rc9";
 
 const words = {
   en: {

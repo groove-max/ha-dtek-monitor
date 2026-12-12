@@ -121,6 +121,22 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["runtime"], {"available": False})
                     self.assert_private(result)
 
+    async def test_cabinet_group_failure_categories_and_attempt_time_are_allowlisted(self):
+        config = entry("account")
+        config.data["accounts"] = {"123456789012": PRIVATE}
+        group = NS(status="unavailable", groups=(), checked_at=None,
+                   attempted_at=NOW, failure_reason="login_required")
+        config.runtime_data = NS(groups=NS(get=lambda number: group))
+        result = await diagnostics.async_get_config_entry_diagnostics(None, config)
+        item = result["accounts"]["items"][0]
+        self.assertEqual(item["cabinet_groups_failure_reason"], "login_required")
+        self.assertEqual(item["cabinet_groups_attempted_at"], NOW.isoformat())
+        self.assertIsNone(item["cabinet_groups_checked_at"])
+        group.failure_reason = PRIVATE
+        result = await diagnostics.async_get_config_entry_diagnostics(None, config)
+        self.assertIsNone(result["accounts"]["items"][0]["cabinet_groups_failure_reason"])
+        self.assert_private(result, "123456789012")
+
     async def test_empty_account_selection_and_legacy_address_defaults(self):
         result = await diagnostics.async_get_config_entry_diagnostics(None, entry("account"))
         self.assertEqual(result["accounts"], {"selected_count": 0, "items": [], "meter_auth_format": None})

@@ -4,17 +4,37 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import logging
 
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
-from .account import CONF_ACCOUNTS, AccountAPIChanged, AccountError, AccountRateLimitError
+from .account import CONF_ACCOUNTS, AccountAPIChanged, AccountAuthError, AccountError, AccountRateLimitError
 from .account_api_health import clear_api_issue, report_api_issue
 from .account_group_client import INTERFACE, create_account_group_provider
 from .providers import CONF_PROVIDER
 
 REFRESH_INTERVAL = timedelta(minutes=15)
 USE_CABINET_GROUPS = "use_cabinet_groups"
+_LOGGER = logging.getLogger(__name__)
+FAILURE_REASONS = (
+    "login_required", "login_cooldown", "invalid_redirect", "authentication",
+    "rate_limited", "timeout", "api_changed", "service_unavailable",
+)
+
+
+def failure_reason(error):
+    """Allowlisted categories only: never log an API body, URL or identifier."""
+    if isinstance(error, AccountAPIChanged):
+        return "api_changed"
+    if isinstance(error, AccountAuthError):
+        reason = getattr(error, "reason", None)
+        return reason if reason in FAILURE_REASONS else "authentication"
+    if isinstance(error, AccountRateLimitError):
+        return "rate_limited"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    return "service_unavailable"
 
 
 @dataclass(frozen=True)
@@ -22,6 +42,8 @@ class GroupResult:
     status: str
     groups: tuple[str, ...] = ()
     checked_at: datetime | None = None
+    attempted_at: datetime | None = None
+    failure_reason: str | None = None
 
 
 class AccountGroups:
@@ -62,7 +84,7 @@ class AccountGroups:
             return GroupResult("unavailable")
         result = self.results.get(number, GroupResult("pending"))
         if result.checked_at and datetime.now(timezone.utc) - result.checked_at >= REFRESH_INTERVAL:
-            return GroupResult("expired")
+            return GroupResult("expired", attempted_at=result.attempted_at)
         return result
 
     def start(self):
@@ -99,6 +121,16 @@ class AccountGroups:
         if result is None:
             self.results.pop(number, None)
         else:
+            previous = self.results.get(number)
+            if result.failure_reason and (
+                previous is None or previous.failure_reason != result.failure_reason
+            ):
+                _LOGGER.warning(
+                    "Cabinet group lookup unavailable (%s); this is not an empty group response",
+                    result.failure_reason,
+                )
+            elif previous and previous.failure_reason and result.checked_at:
+                _LOGGER.info("Cabinet group lookup recovered (%s)", result.status)
             self.results[number] = result
             if result.checked_at:
                 self._expiry[number] = async_call_later(
@@ -144,20 +176,21 @@ class AccountGroups:
                     async with asyncio.timeout(45):
                         groups = await self.provider.read_groups(number)
                     result = GroupResult(
-                        "current" if groups else "empty", groups, datetime.now(timezone.utc)
+                        "current" if groups else "empty", groups,
+                        checked_at=datetime.now(timezone.utc), attempted_at=datetime.now(timezone.utc),
                     )
                 except AccountAPIChanged as err:
                     all_ok = False
                     if err.interface == INTERFACE:
                         api_error = err
-                        result = GroupResult("api_changed")
+                        result = GroupResult("api_changed", attempted_at=datetime.now(timezone.utc), failure_reason=failure_reason(err))
                     else:
                         # The modern client's own hook owns main-login repairs.
-                        result = GroupResult("unavailable")
+                        result = GroupResult("unavailable", attempted_at=datetime.now(timezone.utc), failure_reason=failure_reason(err))
                 except (AccountError, TimeoutError) as err:
                     all_ok = False
                     rate_limited = isinstance(err, AccountRateLimitError)
-                    result = GroupResult("unavailable")
+                    result = GroupResult("unavailable", attempted_at=datetime.now(timezone.utc), failure_reason=failure_reason(err))
                 if self._closed:
                     return
                 if self._available(number) and self.coordinator.data.get(number) is snapshot:

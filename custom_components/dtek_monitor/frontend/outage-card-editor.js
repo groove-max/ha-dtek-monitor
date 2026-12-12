@@ -1,5 +1,5 @@
-import { outageText } from "./outage-card-text.js?v=2.0.0-rc8";
-import { callGridWS } from "./schedule-grid-data.js?v=2.0.0-rc8";
+import { outageText } from "./outage-card-text.js?v=2.0.0-rc9";
+import { callGridWS } from "./schedule-grid-data.js?v=2.0.0-rc9";
 
 class DtekOutageCardEditor extends HTMLElement {
   constructor() { super(); this.attachShadow({mode: "open"}); this._seq = 0; }

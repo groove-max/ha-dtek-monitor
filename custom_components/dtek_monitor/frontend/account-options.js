@@ -1,4 +1,4 @@
-import { isUkrainian, el} from "./account-ui.js?v=2.0.0-rc8";
+import { isUkrainian, el} from "./account-ui.js?v=2.0.0-rc9";
 
 // A small host for HA's existing options schemas. The backend owns validation,
 // confirmation steps and persistence; ordinary hass updates only reach ha-form.

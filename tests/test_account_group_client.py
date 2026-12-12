@@ -232,3 +232,122 @@ class GroupClientTests(unittest.IsolatedAsyncioTestCase):
         self.session.request.assert_awaited_once()
         self.session.request.side_effect = [self.login, info(), group_response()]
         self.assertEqual(await self.client.read_groups(NUMBER), ("GPV3.1",))
+
+    async def test_lost_oauth_cookie_renews_without_resetting_meter_session(self):
+        redirect = self.modern_session.request.side_effect
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        self.modern.subject = "synthetic-subject"
+        self.modern._meter_auth = "bearer"
+        self.modern._meter_rejections[("synthetic",)] = 123.0
+        self.modern._linked_profiles = {NUMBER: {"eic": [EIC]}}
+        before = (self.modern._token, self.modern._accounts.copy(), self.modern._linked_profiles.copy())
+        for location in ("/login?return_to=opaque", self.modern.spec.auth_origin + "/login"):
+            with self.subTest(location=location):
+                self.modern._group_login_after = 0
+                self.client._tokens.clear()
+                self.modern_session.request.reset_mock()
+                calls = 0
+                def replies(method, url, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        return response(302, headers={"location": location})
+                    if calls in (2, 3):
+                        return response()
+                    return redirect(method, url, **kwargs)
+                self.modern_session.request.side_effect = replies
+                self.session.request.side_effect = [self.login, info(), group_response()]
+                self.assertEqual(await self.client.read_groups(NUMBER), ("GPV3.1",))
+                auth_calls = self.modern_session.request.call_args_list
+                self.assertEqual([c.args[0] for c in auth_calls], ["GET", "GET", "POST", "GET"])
+                self.assertEqual(auth_calls[2].args[1], self.modern.spec.auth_origin + "/api/oauth/api/auth/login")
+                self.assertEqual(auth_calls[2].kwargs["json"]["password"], "synthetic-password")
+                self.assertTrue(all(c.kwargs["allow_redirects"] is False for c in auth_calls))
+                self.assertEqual((self.modern._token, self.modern._accounts, self.modern._linked_profiles), before)
+                self.assertEqual(self.modern.subject, "synthetic-subject")
+                self.assertEqual(self.modern._meter_auth, "bearer")
+                self.assertEqual(self.modern._meter_rejections, {("synthetic",): 123.0})
+                self.modern.api_issue_handler.assert_not_called()
+
+    async def test_repeated_login_required_is_bounded_across_accounts(self):
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        self.modern_session.request.side_effect = [
+            response(401), response(), response(),
+            response(302, headers={"location": "/login"}),
+            response(302, headers={"location": "/login"}),
+        ]
+        with self.assertRaises(mod.GroupAuthorizationError) as caught:
+            await self.client.read_groups(NUMBER)
+        self.assertEqual(caught.exception.reason, "login_required")
+        with self.assertRaises(mod.GroupAuthorizationError) as caught:
+            await self.client.read_groups(OTHER)
+        self.assertEqual(caught.exception.reason, "login_cooldown")
+        self.assertEqual(self.modern_session.request.await_count, 5)
+        self.modern.group_credentials.assert_called_once()
+        self.session.request.assert_not_called()
+
+    async def test_empty_or_transient_failures_never_trigger_credential_login(self):
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        for raw in (None, "", []):
+            self.client._tokens[NUMBER] = "existing"
+            self.session.request.side_effect = [info(), group_response(raw)]
+            self.assertEqual(await self.client.read_groups(NUMBER), ())
+        self.modern_session.request.assert_not_called()
+        for status in (403, 429, 500, 404, 410):
+            self.client._tokens.clear()
+            self.modern_session.request.reset_mock()
+            self.modern_session.request.side_effect = None
+            self.modern_session.request.return_value = response(status)
+            with self.subTest(status=status), self.assertRaises(account.AccountError):
+                await self.client.read_groups(NUMBER)
+            self.modern_session.request.assert_awaited_once()
+        self.modern.group_credentials.assert_not_called()
+
+    async def test_untrusted_redirects_do_not_trigger_login_even_with_credentials(self):
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        for location in (
+            "https://evil.invalid/login", "//evil.invalid/login", "/login/other",
+            self.modern.spec.auth_origin + "/login#foreign", "/login#fragment",
+            self.modern.spec.group_origin + "/auth/callback?state=wrong&code=private",
+        ):
+            self.modern_session.request.reset_mock()
+            self.modern_session.request.side_effect = None
+            self.modern_session.request.return_value = response(302, headers={"location": location})
+            with self.subTest(location=location), self.assertRaises(mod.GroupAuthorizationError) as caught:
+                await self.client.read_groups(NUMBER)
+            self.assertEqual(caught.exception.reason, "invalid_redirect")
+            self.modern_session.request.assert_awaited_once()
+        self.modern.group_credentials.assert_not_called()
+        self.session.request.assert_not_called()
+
+    async def test_failed_login_and_optional_api_retirement_do_not_break_meter_login(self):
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        token = self.modern._token
+        for status in (400, 401, 422, 403, 404, 410, 429, 500):
+            self.modern._group_login_after = 0
+            self.modern_session.request.side_effect = [
+                response(302, headers={"location": "/login"}), response(), response(status),
+            ]
+            with self.subTest(status=status), self.assertRaises(account.AccountError) as caught:
+                await self.client.read_groups(NUMBER)
+            if status in (404, 410):
+                self.assertEqual(caught.exception.interface, "account_groups")
+            self.assertNotIn("synthetic-password", str(caught.exception))
+            self.assertEqual(self.modern._token, token)
+            self.assertEqual(self.modern._accounts, {NUMBER, OTHER})
+        self.modern.api_issue_handler.assert_not_called()
+        self.session.request.assert_not_called()
+
+    async def test_login_can_retry_after_cooldown_and_close_releases_credentials(self):
+        self.modern.group_credentials = Mock(return_value=("+380500000001", "synthetic-password"))
+        self.modern._group_login_after = 1000
+        with patch.object(mod.time, "monotonic", return_value=999):
+            with self.assertRaises(mod.GroupAuthorizationError):
+                await self.modern._renew_group_login()
+        self.modern_session.request.assert_not_called()
+        self.modern_session.request.side_effect = [response(), response()]
+        with patch.object(mod.time, "monotonic", return_value=1000):
+            await self.modern._renew_group_login()
+        self.assertEqual(self.modern._group_login_after, 1900)
+        await self.modern.close()
+        self.assertIsNone(self.modern.group_credentials)

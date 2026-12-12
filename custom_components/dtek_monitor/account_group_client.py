@@ -10,12 +10,13 @@ from dataclasses import dataclass, field
 import json
 import re
 import secrets
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import RequestException
 
-from .account import AccountAPIChanged, AccountAuthError, AccountError, AccountRateLimitError
+from .account import AccountAPIChanged, AccountAuthError, AccountError, AccountRateLimitError, normalize_phone
 from .account_providers import AccountProviderSpec
 
 INTERFACE = "account_groups"
@@ -23,6 +24,15 @@ INTERFACE = "account_groups"
 # server supplies the matching verifier when exchanging the authorization code.
 LEGACY_CHALLENGE = "T0wiJiK1mBexC-LFD46zLufVr-iPXXPSYDMxrsYp_U8"
 ROUTES = ("/api/auth/sms", "/api/person/objects/info", "/api/post-powertrack-api")
+LOGIN_RETRY_SECONDS = 900
+
+
+class GroupAuthorizationError(AccountAuthError):
+    """Optional handoff failure; retrying the legacy token cannot repair it."""
+
+    def __init__(self, reason):
+        super().__init__("Account group authorization is unavailable")
+        self.reason = reason
 
 
 def _changed():
@@ -72,6 +82,38 @@ class AccountGroupAuthorizationMixin:
             return ()
         return tuple(v.strip().upper() for v in values if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9]{16}", v.strip()))
 
+    async def _group_auth_request(self, method, path, **kwargs):
+        # Optional authentication must not invalidate meter tokens, linked
+        # accounts, submission state or the main login's repair status.
+        headers = {"Accept": "application/json", "Origin": self.spec.auth_origin,
+                   "Referer": self.spec.auth_origin + "/"}
+        try:
+            return await self._session.request(
+                method, self.spec.auth_origin + path, headers=headers,
+                allow_redirects=False, **kwargs,
+            )
+        except (RequestException, TimeoutError, OSError):
+            raise AccountError("Account group authorization is unavailable") from None
+
+    async def _renew_group_login(self):
+        """Renew only the OAuth login cookie, at most once per refresh interval."""
+        credentials = getattr(self, "group_credentials", None)
+        if credentials is None:
+            raise GroupAuthorizationError("login_required")
+        if time.monotonic() < self._group_login_after:
+            raise GroupAuthorizationError("login_cooldown")
+        self._group_login_after = time.monotonic() + LOGIN_RETRY_SECONDS
+        phone, password = credentials()
+        response = await self._group_auth_request("GET", "/login")
+        _check_status(response.status_code)
+        response = await self._group_auth_request(
+            "POST", "/api/oauth/api/auth/login",
+            json={"login": normalize_phone(phone), "password": password},
+        )
+        if response.status_code in (400, 401, 422):
+            raise GroupAuthorizationError("authentication")
+        _check_status(response.status_code)
+
     async def authorize_account_groups(self, number):
         if not self.spec.group_origin or not self.spec.group_site:
             raise AccountError("Account groups are not supported for this operator")
@@ -93,33 +135,41 @@ class AccountGroupAuthorizationMixin:
                 "forcedPersonType": False, "pathDestination": "/cabinet/person/sub-book",
                 "nonce": secrets.token_urlsafe(32),
             }, separators=(",", ":"))
-            # Do not route optional failures through the main login's repair hook.
-            try:
-                response = await self._session.request(
-                    "GET", self.spec.auth_origin + "/api/oauth/authorize",
+            for attempt in range(2):
+                response = await self._group_auth_request(
+                    "GET", "/api/oauth/authorize",
                     params={
                         "client_id": self.spec.oauth_client_id.upper(),
                         "response_type": "code", "redirect_uri": callback, "state": state,
                         "code_challenge": LEGACY_CHALLENGE, "code_challenge_method": "S256",
                     },
-                    headers={"Accept": "application/json"}, allow_redirects=False,
                 )
-            except (RequestException, TimeoutError, OSError):
-                raise AccountError("Account group authorization is unavailable") from None
-            _check_status(response.status_code, redirect=True)
-            location = response.headers.get("location", "")
-            try:
-                if not isinstance(location, str):
-                    raise ValueError
-                target = urlsplit(location)
-            except ValueError:
-                raise AccountAuthError("Account group authorization redirect is invalid") from None
-            query = parse_qs(target.query)
-            if (target._replace(query="", fragment="").geturl() != callback
-                or target.fragment or query.get("state") != [state]
-                or len(query.get("code", [])) != 1):
-                raise AccountAuthError("Account group authorization was not completed")
-            return GroupAuthorization(query["code"][0], user_id)
+                location = response.headers.get("location", "")
+                try:
+                    if not isinstance(location, str):
+                        raise ValueError
+                    target = urlsplit(location)
+                except ValueError:
+                    raise GroupAuthorizationError("invalid_redirect") from None
+                # Follow neither this URL nor its return_to. Only an exact
+                # first-party login route (or 401) permits a bounded login.
+                login_required = response.status_code == 401 or (
+                    response.status_code in (302, 303) and not target.fragment
+                    and target._replace(query="", fragment="").geturl()
+                    in ("/login", self.spec.auth_origin + "/login")
+                )
+                if login_required:
+                    if attempt:
+                        raise GroupAuthorizationError("login_required")
+                    await self._renew_group_login()
+                    continue
+                _check_status(response.status_code, redirect=True)
+                query = parse_qs(target.query)
+                if (target._replace(query="", fragment="").geturl() != callback
+                    or target.fragment or query.get("state") != [state]
+                    or len(query.get("code", [])) != 1):
+                    raise GroupAuthorizationError("invalid_redirect")
+                return GroupAuthorization(query["code"][0], user_id)
 
 
 def _check_status(status, *, redirect=False):
@@ -212,6 +262,9 @@ class AccountGroupClient:
                         "token": token, "account": number, "eic": eic, "site": self.spec.group_site,
                     }, "Bearer " + token)
                     return parse_groups(payload)
+                except GroupAuthorizationError:
+                    self._tokens.pop(number, None)
+                    raise
                 except AccountAuthError:
                     self._tokens.pop(number, None)
                     if attempt:

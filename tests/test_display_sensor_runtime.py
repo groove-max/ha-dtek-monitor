@@ -44,6 +44,40 @@ class DisplaySensorRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entity.extra_state_attributes['selected_groups'],[])
         self.assertEqual(entity.extra_state_attributes['event']['kind'],'selection_required')
 
+    async def test_entity_restores_diff_history_without_restoring_availability(self):
+        from unittest.mock import AsyncMock, patch
+        from homeassistant.helpers.restore_state import RestoredExtraData
+        from test_display_changes import data
+
+        self.link()
+        entity=mod.AccountDisplaySensor(self.personal,'100001');entity.hass=self.hass
+        with patch.object(mod, 'display_data', return_value=data()):
+            self.assertEqual(entity.extra_state_attributes['days'][0]['rows'][0]['changes'], [])
+        revised=data(((615,735),))
+        with patch.object(mod, 'display_data', return_value=revised):
+            expected=entity.extra_state_attributes
+            self.assertTrue(expected['days'][0]['rows'][0]['changes'])
+            # Native state reads and repeated serialization must not consume a diff.
+            self.assertEqual(entity.native_value,'ready')
+            self.assertEqual(entity.extra_state_attributes,expected)
+        saved=RestoredExtraData(entity.extra_restore_state_data.as_dict())
+        fresh=mod.AccountDisplaySensor(self.personal,'100001');fresh.hass=self.hass
+        with patch.object(fresh,'async_get_last_extra_data',AsyncMock(return_value=saved)), \
+             patch.object(mod.AccountScheduleEntity,'async_added_to_hass',AsyncMock()):
+            await fresh.async_added_to_hass()
+        with patch.object(mod,'display_data',return_value={'status':'error','days':[]}):
+            self.assertEqual(fresh.native_value,'error')
+            self.assertEqual(fresh.extra_state_attributes['days'],[])
+        with patch.object(mod,'display_data',return_value=revised):
+            self.assertEqual(fresh.extra_state_attributes,expected)
+            # A separate entity starts its own comparison history.
+            other=mod.AccountDisplaySensor(self.personal,'100002');other.hass=self.hass
+            self.assertNotIn('changes',other.extra_state_attributes['days'][0]['rows'][0])
+            # Relinking the same account must not compare two different buildings.
+            self.entry.entry_id='replacement-building'
+            self.link()
+            self.assertEqual(fresh.extra_state_attributes['days'][0]['rows'][0]['changes'],[])
+
 
 @unittest.skipUnless(runtime.HAS_HA, 'Requires Home Assistant')
 class DisplayGridHelperTests(unittest.IsolatedAsyncioTestCase):

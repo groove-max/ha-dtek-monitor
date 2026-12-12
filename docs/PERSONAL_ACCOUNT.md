@@ -548,7 +548,7 @@ authorization error or a lost response. Check the result before submitting again
 
 - Personal cabinets: household accounts in all four regions. Kyiv oblast and Dnipropetrovsk oblast are experimental, including apartment-group lookup. Public address schedules still support all four listed operators.
 - One consumption meter per account; submission supports one zone or Day/Night. Live reading and form checks cover Odesa single-zone and Kyiv city Day/Night accounts. Only Odesa single-zone submission was performed live; Day/Night submission has automated tests.
-- No automatic reading submissions, payments, applications, profile editing or photo uploads. Use the official cabinet for unsupported meter schemes, replacements and corrections.
+- You can [attach meter photos](ENERGY_AND_READINGS.md#attach-a-meter-photo) when confirming readings. Automatic submission, payments, applications and profile editing are unavailable. Use the official cabinet for unsupported meter schemes, replacements and corrections.
 - Billing history does not populate HA's Energy dashboard. Monthly consumption and cumulative readings are different values.
 - Automatic building matching happens for newly monitored accounts. Existing manual links are preserved; changed cabinet addresses do not silently move your building connection.
 - HA cabinet reminders and optional personal Telegram reminders have separate settings; enabling one does not enable the other.
@@ -557,6 +557,7 @@ authorization error or a lost response. Check the result before submitting again
 
 | Situation | What to do |
 | --- | --- |
+| The website accepts my login but HA cannot connect or load my accounts | [Update Monitor to RC9 or later](UPGRADING.md), restart HA and check My DTEK. Keep your existing connection. |
 | My DTEK is missing from the card picker | Restart HA after installation, then reload the page. Add the card through dashboard editing; a separate sidebar dashboard is not created automatically. |
 | Cabinet connected but no accounts appear | Select accounts to monitor in integration settings, or first add an account to the DTEK cabinet. |
 | A card still refers to a removed account | Choose the intended account in the card editor. It never silently switches to another apartment. |

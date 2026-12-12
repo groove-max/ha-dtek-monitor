@@ -70,6 +70,8 @@ class DTEKAccountClient(AccountLinksClientMixin, AccountGroupAuthorizationMixin)
         self.subject: str | None = None
         self.api_issue_handler = None
         self.api_recovered_handler = None
+        self.group_credentials = None
+        self._group_login_after = 0.0
 
     @property
     def spec(self) -> AccountProviderSpec:
@@ -77,6 +79,7 @@ class DTEKAccountClient(AccountLinksClientMixin, AccountGroupAuthorizationMixin)
         return self._spec
 
     async def close(self) -> None:
+        self.group_credentials = None
         await self._session.close()
         self._token = ""
         self._accounts.clear()
@@ -124,10 +127,15 @@ class DTEKAccountClient(AccountLinksClientMixin, AccountGroupAuthorizationMixin)
             "Origin": origin,
             "Referer": origin + "/",
         }
-        if method != "GET":
+        # The cabinet now checks the current session's CSRF cookie on reads
+        # too. Never forward its value to the separate OAuth / SMS host.
+        if not auth and method.upper() not in ("HEAD", "OPTIONS"):
             csrf = self._session.cookies.get("XSRF-TOKEN")
             if csrf:
-                headers["X-CSRF"] = unquote(csrf)
+                value = unquote(csrf)
+                if not value.isprintable():
+                    raise AccountError("Invalid cabinet CSRF cookie")
+                headers["X-CSRF"] = value
         if self._token and not auth:
             style = (meter_auth or self._meter_auth) if path.startswith(BILLING + "/") else "raw"
             headers["X-Id-Token"] = (
@@ -257,6 +265,7 @@ class DTEKAccountClient(AccountLinksClientMixin, AccountGroupAuthorizationMixin)
                 raise AccountError("Personal account identity is missing")
             self.subject = profile["sub"]
             await self._issue_token()
+            self._group_login_after = 0.0
             return self.subject
 
     async def _issue_token(self) -> None:

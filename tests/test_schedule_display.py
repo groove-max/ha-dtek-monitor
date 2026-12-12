@@ -173,6 +173,23 @@ class TemplateTests(unittest.TestCase):
             self.assertIn('Графік<br>недоступний', html)
             if state != 'on': self.assertNotIn('СВІТЛО Є</span>', html)
 
+    def test_change_overlays_keep_exact_width_then_fade_and_leave_table_whole(self):
+        self.data['days'] = [{'start':self.now.timestamp()-3600, 'end':self.now.timestamp()+23*3600,
+                             'minutes':1440, 'ticks':[], 'rows':[
+            {'id':'GPV2.1', 'home':True, 'selected':True,
+             'segments':[{'start':0, 'end':1440, 'kind':'clear'}],
+             'changes':[{'start':600,'end':615,'kind':'removed'}, {'start':720,'end':735,'kind':'added'}]}]}]
+        html = self.render('grid')
+        self.assertIn('class="gm-segment gm-removed" style="left:41.66666666666667%;width:1.0416666666666665%"', html)
+        self.assertIn('class="gm-segment gm-added" style="left:50.0%;width:1.0416666666666665%"', html)
+        self.assertLess(html.index('class="gm-segment gm-added"'),html.index('class="gm-past"'))
+        self.assertLess(html.index('class="gm-now"'),html.index('class="gm-changes"'))
+        self.assertIn('gm-home gm-selected',html)
+        self.assertEqual(html.count('Додано відключення'),1)
+        self.assertEqual(html.count('Скасовано відключення'),1)
+        self.data['days'][0]['rows'][0]['changes'] = []
+        self.assertNotIn('class="gm-changes"',self.render('grid'))
+
     def test_builder_accepts_only_binary_actual_status_and_omits_unconfigured_status(self):
         spec=importlib.util.spec_from_file_location('display_builder',ROOT/'examples/geekmagic/build_view.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)

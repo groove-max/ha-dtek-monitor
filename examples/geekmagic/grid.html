@@ -5,7 +5,7 @@
 .gm-grid{position:relative;width:100%;height:100%;font-family:'DejaVu Sans',sans-serif;color:#c7d6e5;box-sizing:border-box;padding:0 2px}
 .gm-heading{height:17px;display:flex;justify-content:space-between;align-items:center;font-size:9px;font-weight:700;color:#e7f2ff}
 .gm-heading small{font-size:8px;font-weight:400;color:#98adbf}
-.gm-axis{height:15px;margin-left:26px;position:relative;color:#8fa5b7;font-size:8px}
+.gm-axis{height:12px;margin-left:26px;position:relative;color:#8fa5b7;font-size:8px}
 .gm-tick{position:absolute;top:3px;width:16px;text-align:center;margin-left:-8px}
 .gm-table{position:relative}.gm-row{height:10px;display:flex;align-items:center;gap:3px;border-radius:2px;padding:0 1px;box-sizing:border-box}
 .gm-id{width:22px;flex-shrink:0;text-align:center;font-size:8px;color:#9badbf}
@@ -16,6 +16,9 @@
 .gm-forecast{background:repeating-linear-gradient(45deg,#596581 0px,#596581 1px,#232c3a 1px,#232c3a 3px)}
 .gm-forecast_clear{background:#293447}.gm-unknown{background:repeating-linear-gradient(45deg,#53606a 0px,#53606a 1px,#1b232b 1px,#1b232b 4px)}
 .gm-home{background:#142b3b}.gm-home .gm-id{color:#a2daff;font-weight:700}.gm-home .gm-outage{background:#f0a24e}
+.gm-added{background:#b68c91}.gm-removed{background:#86aa95}
+.gm-changes{height:10px;display:flex;justify-content:center;align-items:center;gap:8px;font-size:7px;color:#acbdcd}
+.gm-key{display:inline-block;width:5px;height:5px;margin-right:3px}
 .gm-selected{border:1px solid #58baff}.gm-selected .gm-id{color:#ffffff}.gm-selected .gm-track{height:5px}
 .gm-now{position:absolute;top:-3px;bottom:0;width:1px;background:#daf2ff}
 .gm-empty{height:calc(100% - 17px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;font-size:15px;color:#b5c7d9;gap:8px}.gm-empty small{font-size:10px;color:#7f95aa}
@@ -36,8 +39,10 @@
  <div class="gm-axis">{% for tick in day.ticks %}<span class="gm-tick" style="{% if loop.last %}right:0;margin-left:0;text-align:right{% elif loop.first %}left:0;margin-left:0;text-align:left{% else %}left:{{ tick.minute/day.minutes*100 }}%{% endif %}">{{ tick.label }}</span>{% endfor %}</div>
  <div class="gm-table">
  {% set elapsed = (now.timestamp()-day.start)/(day.end-day.start) %}
- {% for row in rows %}<div class="gm-row{% if row.home %} gm-home{% endif %}{% if row.selected %} gm-selected{% endif %}"><span class="gm-id">{{ row.id|replace('GPV','')|e }}</span><div class="gm-track">{% for s in row.segments %}<span class="gm-segment gm-{{ s.kind|e }}" style="left:{{ s.start/day.minutes*100 }}%;width:{{ (s.end-s.start)/day.minutes*100 }}%"></span>{% endfor %}{% if elapsed > 0 and elapsed < 1 %}<span class="gm-past" style="width:{{ elapsed*100 }}%"></span>{% endif %}</div></div>{% endfor %}
+ {% set diff = namespace(visible=false) %}
+ {% for row in rows %}<div class="gm-row{% if row.home %} gm-home{% endif %}{% if row.selected %} gm-selected{% endif %}"><span class="gm-id">{{ row.id|replace('GPV','')|e }}</span><div class="gm-track">{% for s in row.segments %}<span class="gm-segment gm-{{ s.kind|e }}" style="left:{{ s.start/day.minutes*100 }}%;width:{{ (s.end-s.start)/day.minutes*100 }}%"></span>{% endfor %}{% for s in row.get('changes', []) %}{% set diff.visible = true %}<span class="gm-segment gm-{{ s.kind|e }}" style="left:{{ s.start/day.minutes*100 }}%;width:{{ (s.end-s.start)/day.minutes*100 }}%"></span>{% endfor %}{% if elapsed > 0 and elapsed < 1 %}<span class="gm-past" style="width:{{ elapsed*100 }}%"></span>{% endif %}</div></div>{% endfor %}
  {% if elapsed >= 0 and elapsed < 1 %}<div class="gm-now" style="left:calc(26px + (100% - 27px) * {{ elapsed }})"></div>{% endif %}
  </div>
+ {% if diff.visible %}<div class="gm-changes"><span><i class="gm-key gm-added"></i>Додано відключення</span><span><i class="gm-key gm-removed"></i>Скасовано відключення</span></div>{% endif %}
 {% else %}<div class="gm-empty"><span>Графік<br>недоступний</span><small>{% if state == 'unpublished' %}Ще не опубліковано{% elif state == 'error' %}Немає свіжих даних{% else %}Очікуємо дані ДТЕК{% endif %}</small></div>{% endif %}
 </div>

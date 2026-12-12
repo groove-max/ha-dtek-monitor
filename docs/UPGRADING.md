@@ -8,6 +8,14 @@ Version 2 adds My DTEK, cabinets for four operators, history, readings and sugge
 
 RC4 adds optional [meter photos and cabinet documents](ENERGY_AND_READINGS.md#attach-a-meter-photo). For these features in Telegram, use **Bot 0.5.0-rc4 or newer**. Update Monitor first and restart HA. New-document notifications must be enabled separately in HA and the bot; an accepted photo does not prove that an inspection act has been issued.
 
+## RC9 update
+
+If the DTEK website accepts your login but HA shows **Cannot connect to DTEK** or **Personal account service is unavailable**, update **DTEK Monitor to 2.0.0-rc9 or later** in HACS and restart HA. Keep existing connections. If setup never finished, try adding the account again. You can keep the same password and Telegram bot version.
+
+Open **My DTEK** and check that the account and readings load. Personal Telegram schedule alerts resume once the cabinet group matches the building again. If the error persists, report your operator, HA version, Monitor version and approximate failure time [on GitHub](https://github.com/groove-max/ha-dtek-monitor/issues). Leave out phone numbers, addresses, account numbers, passwords, cookies and tokens.
+
+RC9 also fixes history for cabinets that return multiple years together. For added and cancelled outage highlights on an existing GeekMagic screen, [update the top widget](DISPLAYS.md).
+
 ## RC8 update
 
 Install **Monitor 2.0.0-rc8** through HACS and restart HA, then update **Bot to 0.5.0-rc9** in the HA app store and start it. Both are regular releases without Pre-release. New actions send the current status or refresh its pinned message from any HA automation. Select a profile from the list; recipients and templates are preserved. No new automation is enabled automatically.

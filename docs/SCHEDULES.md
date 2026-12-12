@@ -115,6 +115,17 @@ an issue for the optional account-group service with update/support links. Other
 cabinet features remain independent. Optional group lookup is currently enabled
 for all four operators. Kyiv oblast and Dnipropetrovsk oblast are experimental and await live validation.
 
+**No apartment group and a failed check are different.** An explicit empty reply
+from DTEK is recorded as `empty`; a failed request is `unavailable`. Neither means
+there are no outages. Personal Telegram schedule alerts wait for a fresh,
+verified cabinet group and resume automatically when it returns. The building
+schedule stays available separately; its groups do not silently replace a missing
+apartment assignment. Group checks run every 15 minutes. If the separate group
+login session expires, the integration attempts to restore it using the saved
+cabinet login, without resetting meter data. Repeated login attempts are limited.
+If checks continue to fail, download the connection's diagnostics in HA: they
+include the last attempt time and a safe failure category, without credentials.
+
 A directory outage does not block cabinet data or readings. HA reports that
 matching is pending and retries every five minutes. **Do not link a building**
 disables automatic linking for this account until you choose a building again;

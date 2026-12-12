@@ -165,6 +165,65 @@ class RegionalContractTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await client.close()
 
+    async def test_cabinet_reads_follow_rotating_csrf_cookie_for_each_operator(self):
+        for provider, number in NUMBERS.items():
+            with self.subTest(provider=provider):
+                spec = regions.get_account_provider_spec(provider)
+                http = session()
+                client = transport.DTEKAccountClient(http, spec=spec)
+                client.subject = "example"
+                client._token = token()
+                client._token_expires = time.monotonic() + 900
+                http.cookies["XSRF-TOKEN"] = "session%2B%2F%3D"
+
+                async def request(method, url, **kwargs):
+                    self.assertEqual(method, "GET")
+                    self.assertTrue(url.startswith(spec.cabinet_origin + "/api/"))
+                    csrf = kwargs["headers"].get("X-CSRF")
+                    if url.endswith("/get_advanced"):
+                        if csrf != "session+/=":
+                            return response(403)
+                        http.cookies["XSRF-TOKEN"] = "rotated%2Bvalue"
+                        return response(data={"status": "success", "data": {
+                            "totalPages": 1, "data": [
+                                {"accountNumber": number, "address": "Example", "isLegal": False}
+                            ],
+                        }})
+                    if csrf != "rotated+value":
+                        return response(403)
+                    if url.endswith("/data"):
+                        return response(data={"accountNumber": number})
+                    if url.endswith("/meters-with-readings"):
+                        return response(data=readings(scale()))
+                    if url.endswith("/customer-book"):
+                        return response(data={"items": []})
+                    self.fail("Unexpected cabinet request")
+
+                http.request.side_effect = request
+                self.assertEqual((await client.list_accounts())[0].number, number)
+                snapshot = await client.read_account(number)
+                self.assertFalse(snapshot.unavailable)
+                self.assertEqual(len(snapshot.readings), 1)
+                self.assertEqual(http.request.await_count, 4)
+                await client.close()
+
+    async def test_cabinet_cookie_never_crosses_to_auth_or_survives_removal(self):
+        http = session()
+        http.request.return_value = response()
+        client = transport.DTEKAccountClient(http)
+        http.cookies["XSRF-TOKEN"] = "cabinet-only"
+        for method, path in (("GET", "/login"), ("POST", "/api/oauth/api/auth/login")):
+            await client._request(method, path, auth=True)
+            self.assertNotIn("X-CSRF", http.request.await_args.kwargs["headers"])
+        http.cookies.clear()
+        await client._request("GET", "/api/oauth/userinfo")
+        self.assertNotIn("X-CSRF", http.request.await_args.kwargs["headers"])
+        http.cookies["XSRF-TOKEN"] = "invalid%0D%0Aheader"
+        with self.assertRaises(account.AccountError):
+            await client._request("GET", "/api/oauth/userinfo")
+        self.assertEqual(http.request.await_count, 3)
+        await client.close()
+
     async def test_callback_from_another_region_is_rejected_even_with_correct_state(
         self,
     ):
